@@ -7,7 +7,13 @@
   "authors": [
     "Nametag Icon"
   ],
+  "contact": {
+    "homepage": "https://chand.dino.icu/nametag-icon",
+    "sources": "https://github.com/Chand6464/NameTag-Icon",
+    "issues": "https://github.com/Chand6464/NameTag-Icon/issues"
+  },
   "license": "MIT",
+  "icon": "assets/nametagicon/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": [

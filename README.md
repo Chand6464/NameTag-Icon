@@ -2,6 +2,8 @@
 
 Display your own custom PNG icon right next to your in-game player nametag — just like **`:icon: YourName`**!
 
+Website: [chand.dino.icu/nametag-icon](https://chand.dino.icu/nametag-icon)
+
 Upload any square PNG (`16x16`, `32x32`, `64x64`, `128x128`, or `256x256`) directly through an easy in-game menu, preview how it looks on your nametag in real time, and customize its size and placement without restarting Minecraft.
 
 ---
