@@ -40,7 +40,7 @@ dependencies {
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
 	// Optional Mod Menu support for accessing the config screen from the Mods list
-	modCompileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
+	modClientCompileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 }
 
 processResources {
