@@ -1,5 +1,5 @@
 plugins {
-	id 'fabric-loom' version "${project.loom_version}"
+	id 'net.fabricmc.fabric-loom-remap' version '1.14.10'
 	id 'maven-publish'
 }
 
@@ -69,7 +69,7 @@ java {
 }
 
 jar {
-	inputs.property "archivesName", project.base.archivesName
+	inputs.property "archivesName", project.base.archivesName.get()
 
 	from("LICENSE") {
 		rename { "${it}_${inputs.properties.archivesName}" }
