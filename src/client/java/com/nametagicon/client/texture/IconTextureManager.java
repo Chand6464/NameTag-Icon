@@ -1,0 +1,460 @@
+package com.nametagicon.client.texture;
+
+import com.nametagicon.NametagIconMod;
+import com.nametagicon.client.config.NametagIconConfig;
+import com.nametagicon.client.config.NametagIconConfig.IconPosition;
+import com.nametagicon.network.IconSyncC2SPayload;
+import com.nametagicon.network.IconSyncS2CPayload;
+import com.nametagicon.util.PngValidator;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.texture.NativeImage;
+import net.minecraft.client.texture.NativeImageBackedTexture;
+import net.minecraft.client.texture.TextureManager;
+import net.minecraft.util.Identifier;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
+
+public final class IconTextureManager {
+    private static final IconTextureManager INSTANCE = new IconTextureManager();
+    private static final Identifier WHITE_PIXEL_ID = Identifier.of(NametagIconMod.MOD_ID, "misc/white_pixel");
+
+    private final Map<String, LocalIconEntry> localIcons = new LinkedHashMap<>();
+    private final Map<UUID, RemoteIconEntry> remoteIcons = new ConcurrentHashMap<>();
+    private boolean whitePixelRegistered = false;
+    private int textureSerial = 0;
+
+    public record LocalIconEntry(
+        String fileName,
+        int width,
+        int height,
+        Identifier textureId,
+        byte[] pngBytes
+    ) {
+        public String resolutionLabel() {
+            return width + "x" + height;
+        }
+    }
+
+    public record RemoteIconEntry(
+        UUID playerUuid,
+        boolean enabled,
+        IconPosition position,
+        int iconSize,
+        int iconGap,
+        int verticalOffset,
+        boolean renderBackground,
+        Identifier textureId
+    ) {
+    }
+
+    public record ResolvedIcon(
+        Identifier textureId,
+        IconPosition position,
+        int iconSize,
+        int iconGap,
+        int verticalOffset,
+        boolean renderBackground
+    ) {
+    }
+
+    public record ImportResult(boolean success, LocalIconEntry entry, String message) {
+        public static ImportResult ok(LocalIconEntry entry, String message) {
+            return new ImportResult(true, entry, message);
+        }
+
+        public static ImportResult fail(String message) {
+            return new ImportResult(false, null, message);
+        }
+    }
+
+    private IconTextureManager() {
+    }
+
+    public static IconTextureManager getInstance() {
+        return INSTANCE;
+    }
+
+    public Identifier getWhitePixelTexture() {
+        ensureWhitePixelRegistered();
+        return WHITE_PIXEL_ID;
+    }
+
+    private void ensureWhitePixelRegistered() {
+        if (whitePixelRegistered) {
+            return;
+        }
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null || client.getTextureManager() == null) {
+            return;
+        }
+        NativeImage image = new NativeImage(1, 1, false);
+        image.setColorArgb(0, 0, 0xFFFFFFFF);
+        NativeImageBackedTexture texture = new NativeImageBackedTexture(() -> "nametagicon_white_pixel", image);
+        client.getTextureManager().registerTexture(WHITE_PIXEL_ID, texture);
+        whitePixelRegistered = true;
+    }
+
+    public synchronized void reloadLocalIcons() {
+        NametagIconConfig.ensureDirectories();
+        MinecraftClient client = MinecraftClient.getInstance();
+        TextureManager textureManager = client != null ? client.getTextureManager() : null;
+
+        for (LocalIconEntry oldEntry : localIcons.values()) {
+            if (textureManager != null && oldEntry.textureId() != null) {
+                textureManager.destroyTexture(oldEntry.textureId());
+            }
+        }
+        localIcons.clear();
+
+        Path iconsDir = NametagIconConfig.getIconsDir();
+        List<Path> pngPaths = new ArrayList<>();
+        try (Stream<Path> stream = Files.list(iconsDir)) {
+            stream.filter(Files::isRegularFile)
+                .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".png"))
+                .sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)))
+                .forEach(pngPaths::add);
+        } catch (IOException e) {
+            NametagIconMod.LOGGER.error("Failed to list local nametag icons", e);
+            return;
+        }
+
+        for (Path path : pngPaths) {
+            String fileName = path.getFileName().toString();
+            try {
+                byte[] bytes = Files.readAllBytes(path);
+                PngValidator.ValidationResult validation = PngValidator.validate(bytes);
+                if (!validation.valid()) {
+                    NametagIconMod.LOGGER.warn("Skipping invalid icon '{}': {}", fileName, validation.errorMessage());
+                    continue;
+                }
+                NativeImage image = decodeAndVerifyImage(bytes, validation.width(), validation.height());
+                if (image == null) {
+                    continue;
+                }
+                Identifier id = registerDynamicIconTexture(textureManager, "local", fileName, image);
+                localIcons.put(fileName, new LocalIconEntry(fileName, validation.width(), validation.height(), id, bytes));
+            } catch (Exception e) {
+                NametagIconMod.LOGGER.warn("Failed to load icon '{}'", fileName, e);
+            }
+        }
+
+        NametagIconConfig config = NametagIconConfig.get();
+        if (!config.activeIconFile.isEmpty() && !localIcons.containsKey(config.activeIconFile)) {
+            config.activeIconFile = "";
+            config.save();
+        }
+    }
+
+    public synchronized ImportResult importIconFile(Path sourcePath) {
+        if (sourcePath == null || !Files.isRegularFile(sourcePath)) {
+            return ImportResult.fail("Selected file does not exist.");
+        }
+
+        String rawName = sourcePath.getFileName().toString();
+        if (!rawName.toLowerCase(Locale.ROOT).endsWith(".png")) {
+            return ImportResult.fail("Only .png image files are supported.");
+        }
+
+        byte[] bytes;
+        try {
+            long size = Files.size(sourcePath);
+            if (size > PngValidator.MAX_ICON_BYTES) {
+                return ImportResult.fail("PNG file is too large (max 256 KiB).");
+            }
+            bytes = Files.readAllBytes(sourcePath);
+        } catch (IOException e) {
+            return ImportResult.fail("Could not read file: " + e.getMessage());
+        }
+
+        PngValidator.ValidationResult validation = PngValidator.validate(bytes);
+        if (!validation.valid()) {
+            return ImportResult.fail(validation.errorMessage());
+        }
+
+        try (NativeImage checkImage = NativeImage.read(new ByteArrayInputStream(bytes))) {
+            if (checkImage.getWidth() != validation.width() || checkImage.getHeight() != validation.height()) {
+                return ImportResult.fail("PNG dimensions could not be verified.");
+            }
+        } catch (Exception e) {
+            return ImportResult.fail("Corrupted or unreadable PNG image.");
+        }
+
+        NametagIconConfig.ensureDirectories();
+        Path iconsDir = NametagIconConfig.getIconsDir();
+
+        // Reuse existing entry if identical bytes are already saved
+        for (LocalIconEntry existing : localIcons.values()) {
+            if (Arrays.equals(existing.pngBytes(), bytes)) {
+                return ImportResult.ok(
+                    existing,
+                    "Equipped " + existing.fileName() + " (" + existing.resolutionLabel() + ")"
+                );
+            }
+        }
+
+        String safeBase = sanitizeFileName(rawName);
+        String targetName = safeBase;
+        Path targetPath = iconsDir.resolve(targetName);
+        int suffix = 2;
+        String stem = safeBase.substring(0, safeBase.length() - 4);
+        while (Files.exists(targetPath)) {
+            targetName = stem + "_" + suffix + ".png";
+            targetPath = iconsDir.resolve(targetName);
+            suffix++;
+        }
+
+        try {
+            Files.write(targetPath, bytes);
+        } catch (IOException e) {
+            return ImportResult.fail("Failed to save icon into config folder: " + e.getMessage());
+        }
+
+        reloadLocalIcons();
+        LocalIconEntry imported = localIcons.get(targetName);
+        if (imported == null) {
+            return ImportResult.fail("Failed to register imported PNG texture.");
+        }
+        return ImportResult.ok(
+            imported,
+            "Uploaded " + imported.fileName() + " (" + imported.resolutionLabel() + ")"
+        );
+    }
+
+    public synchronized boolean deleteLocalIcon(String fileName) {
+        if (fileName == null || fileName.isEmpty()) {
+            return false;
+        }
+        LocalIconEntry removed = localIcons.remove(fileName);
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (removed != null && client != null && client.getTextureManager() != null && removed.textureId() != null) {
+            client.getTextureManager().destroyTexture(removed.textureId());
+        }
+
+        Path path = NametagIconConfig.getIconsDir().resolve(fileName);
+        boolean deleted = false;
+        try {
+            deleted = Files.deleteIfExists(path);
+        } catch (IOException e) {
+            NametagIconMod.LOGGER.warn("Failed to delete icon '{}'", fileName, e);
+        }
+
+        NametagIconConfig config = NametagIconConfig.get();
+        if (fileName.equals(config.activeIconFile)) {
+            config.activeIconFile = "";
+            config.save();
+        }
+        return deleted;
+    }
+
+    public synchronized List<LocalIconEntry> getLocalIcons() {
+        return new ArrayList<>(localIcons.values());
+    }
+
+    public synchronized LocalIconEntry getLocalIcon(String fileName) {
+        if (fileName == null || fileName.isEmpty()) {
+            return null;
+        }
+        return localIcons.get(fileName);
+    }
+
+    public void applyRemoteIcon(IconSyncS2CPayload payload) {
+        UUID uuid = payload.playerUuid();
+        if (uuid == null) {
+            return;
+        }
+
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null || client.getTextureManager() == null) {
+            return;
+        }
+
+        RemoteIconEntry previous = remoteIcons.remove(uuid);
+        if (previous != null && previous.textureId() != null) {
+            client.getTextureManager().destroyTexture(previous.textureId());
+        }
+
+        if (!payload.enabled() || payload.pngBytes() == null || payload.pngBytes().length == 0) {
+            return;
+        }
+
+        PngValidator.ValidationResult validation = PngValidator.validate(payload.pngBytes());
+        if (!validation.valid()) {
+            return;
+        }
+
+        NativeImage image = decodeAndVerifyImage(payload.pngBytes(), validation.width(), validation.height());
+        if (image == null) {
+            return;
+        }
+
+        Identifier textureId = registerDynamicIconTexture(
+            client.getTextureManager(),
+            "remote",
+            uuid.toString().replace("-", ""),
+            image
+        );
+        IconPosition position = payload.positionOrdinal() == 1 ? IconPosition.RIGHT : IconPosition.LEFT;
+        RemoteIconEntry entry = new RemoteIconEntry(
+            uuid,
+            true,
+            position,
+            Math.max(8, Math.min(18, payload.iconSize())),
+            Math.max(1, Math.min(8, payload.iconGap())),
+            Math.max(-4, Math.min(4, payload.verticalOffset())),
+            payload.renderBackground(),
+            textureId
+        );
+        remoteIcons.put(uuid, entry);
+    }
+
+    public void clearRemoteIcons() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        TextureManager textureManager = client != null ? client.getTextureManager() : null;
+        for (RemoteIconEntry entry : remoteIcons.values()) {
+            if (textureManager != null && entry.textureId() != null) {
+                textureManager.destroyTexture(entry.textureId());
+            }
+        }
+        remoteIcons.clear();
+    }
+
+    public void syncOwnIconToServer() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null || client.getNetworkHandler() == null) {
+            return;
+        }
+        if (!ClientPlayNetworking.canSend(IconSyncC2SPayload.ID)) {
+            return;
+        }
+
+        NametagIconConfig config = NametagIconConfig.get();
+        if (!config.enabled || !config.multiplayerSync || config.activeIconFile.isEmpty()) {
+            ClientPlayNetworking.send(new IconSyncC2SPayload(
+                false, config.position.ordinal(), config.iconSize, config.iconGap, config.verticalOffset, config.renderBackground, new byte[0]
+            ));
+            return;
+        }
+
+        LocalIconEntry entry = getLocalIcon(config.activeIconFile);
+        if (entry == null) {
+            return;
+        }
+
+        ClientPlayNetworking.send(new IconSyncC2SPayload(
+            true,
+            config.position.ordinal(),
+            config.iconSize,
+            config.iconGap,
+            config.verticalOffset,
+            config.renderBackground,
+            entry.pngBytes()
+        ));
+    }
+
+    public ResolvedIcon resolveIcon(UUID playerUuid, String profileName) {
+        if (playerUuid == null) {
+            return null;
+        }
+        MinecraftClient client = MinecraftClient.getInstance();
+        NametagIconConfig config = NametagIconConfig.get();
+
+        if (client != null && client.player != null && playerUuid.equals(client.player.getUuid())) {
+            if (!config.enabled) {
+                return null;
+            }
+            LocalIconEntry active = getLocalIcon(config.activeIconFile);
+            if (active == null || active.textureId() == null) {
+                return null;
+            }
+            ensureWhitePixelRegistered();
+            return new ResolvedIcon(
+                active.textureId(),
+                config.position,
+                config.iconSize,
+                config.iconGap,
+                config.verticalOffset,
+                config.renderBackground
+            );
+        }
+
+        if (!config.multiplayerSync) {
+            return null;
+        }
+
+        RemoteIconEntry remote = remoteIcons.get(playerUuid);
+        if (remote == null || !remote.enabled() || remote.textureId() == null) {
+            return null;
+        }
+        ensureWhitePixelRegistered();
+        return new ResolvedIcon(
+            remote.textureId(),
+            remote.position(),
+            remote.iconSize(),
+            remote.iconGap(),
+            remote.verticalOffset(),
+            remote.renderBackground()
+        );
+    }
+
+    private NativeImage decodeAndVerifyImage(byte[] bytes, int expectedWidth, int expectedHeight) {
+        try {
+            NativeImage image = NativeImage.read(new ByteArrayInputStream(bytes));
+            if (image.getWidth() != expectedWidth || image.getHeight() != expectedHeight) {
+                image.close();
+                return null;
+            }
+            return image;
+        } catch (IOException e) {
+            NametagIconMod.LOGGER.warn("Failed to decode PNG into NativeImage", e);
+            return null;
+        }
+    }
+
+    private Identifier registerDynamicIconTexture(
+        TextureManager textureManager,
+        String scope,
+        String label,
+        NativeImage image
+    ) {
+        int serial = ++textureSerial;
+        String slug = label.toLowerCase(Locale.ROOT)
+            .replaceAll("\\.png$", "")
+            .replaceAll("[^a-z0-9._-]", "_");
+        if (slug.isEmpty()) {
+            slug = "icon";
+        }
+        Identifier id = Identifier.of(NametagIconMod.MOD_ID, scope + "/icon_" + serial + "_" + slug);
+        if (textureManager != null) {
+            NativeImageBackedTexture texture = new NativeImageBackedTexture(() -> "nametagicon_" + scope + "_" + serial, image);
+            textureManager.registerTexture(id, texture);
+        } else {
+            image.close();
+        }
+        return id;
+    }
+
+    private static String sanitizeFileName(String rawName) {
+        String base = rawName.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (!base.toLowerCase(Locale.ROOT).endsWith(".png")) {
+            base = base + ".png";
+        }
+        if (base.equals(".png") || base.startsWith(".")) {
+            base = "icon_" + System.currentTimeMillis() + ".png";
+        }
+        return base;
+    }
+}

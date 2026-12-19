@@ -1,0 +1,34 @@
+{
+  "key.category.nametagicon.main": "Nametag Icon",
+  "key.nametagicon.open_config": "Open Nametag Icon Menu",
+
+  "screen.nametagicon.title": "Nametag Icon Configuration",
+  "screen.nametagicon.subtitle": "Upload 16x16, 32x32, 64x64, 128x128, or 256x256 PNG icons (or drag & drop)",
+  "screen.nametagicon.preview": "PREVIEW",
+  "screen.nametagicon.empty_line1": "No PNG icons uploaded yet.",
+  "screen.nametagicon.empty_line2": "Click Upload PNG or drop a file here.",
+
+  "button.nametagicon.upload": "Upload PNG Icon...",
+  "button.nametagicon.open_folder": "Icons Folder",
+  "button.nametagicon.clear": "Clear Icon",
+  "button.nametagicon.save": "Save & Done",
+  "button.nametagicon.cancel": "Cancel",
+
+  "option.nametagicon.enabled.on": "Icon Enabled: ON",
+  "option.nametagicon.enabled.off": "Icon Enabled: OFF",
+  "option.nametagicon.position.left": "Position: Left (:icon: Name)",
+  "option.nametagicon.position.right": "Position: Right (Name :icon:)",
+  "option.nametagicon.size": "Icon Size: %spx",
+  "option.nametagicon.gap": "Icon Spacing: %spx",
+  "option.nametagicon.vertical_offset": "Vertical Offset: %spx",
+  "option.nametagicon.background.on": "Nametag Background: ON",
+  "option.nametagicon.background.off": "Nametag Background: OFF",
+  "option.nametagicon.show_own.on": "Show Own Nametag (F5): ON",
+  "option.nametagicon.show_own.off": "Show Own Nametag (F5): OFF",
+  "option.nametagicon.sync.on": "Multiplayer Sync: ON",
+  "option.nametagicon.sync.off": "Multiplayer Sync: OFF",
+
+  "status.nametagicon.equipped": "Equipped %s (%s)",
+  "status.nametagicon.cleared": "Cleared active nametag icon.",
+  "status.nametagicon.deleted": "Deleted %s"
+}

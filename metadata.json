@@ -1,0 +1,6 @@
+{
+  "name": "Nametag Icon",
+  "description": "Minecraft Fabric 1.21.11 mod for uploading custom PNG nametag icons (16x16 to 256x256).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

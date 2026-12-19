@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "nametagicon",
+  "version": "${version}",
+  "name": "Nametag Icon",
+  "description": "Upload and display custom 16x16, 32x32, 64x64, 128x128, or 256x256 PNG icons right next to player nametags.",
+  "authors": [
+    "Nametag Icon"
+  ],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.nametagicon.NametagIconMod"
+    ],
+    "client": [
+      "com.nametagicon.client.NametagIconClient"
+    ],
+    "modmenu": [
+      "com.nametagicon.client.compat.ModMenuIntegration"
+    ]
+  },
+  "mixins": [
+    {
+      "config": "nametagicon.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=21",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}
