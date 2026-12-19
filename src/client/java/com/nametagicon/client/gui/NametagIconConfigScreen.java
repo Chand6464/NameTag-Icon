@@ -407,8 +407,8 @@ public class NametagIconConfigScreen extends Screen {
     }
 
     @Override
-    public void filesDragged(List<Path> paths) {
-        super.filesDragged(paths);
+    public void onFilesDropped(List<Path> paths) {
+        super.onFilesDropped(paths);
         if (paths == null || paths.isEmpty()) {
             return;
         }

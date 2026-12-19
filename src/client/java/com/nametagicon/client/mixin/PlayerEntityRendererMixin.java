@@ -1,5 +1,6 @@
 package com.nametagicon.client.mixin;
 
+import com.nametagicon.client.config.NametagIconConfig;
 import com.nametagicon.client.config.NametagIconConfig.IconPosition;
 import com.nametagicon.client.render.PlayerRenderStateIconAccess;
 import com.nametagicon.client.texture.IconTextureManager;
@@ -22,9 +23,33 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(PlayerEntityRenderer.class)
 public abstract class PlayerEntityRendererMixin {
+
+    @Inject(
+        method = "hasLabel(Lnet/minecraft/entity/PlayerLikeEntity;D)Z",
+        at = @At("HEAD"),
+        cancellable = true
+    )
+    private void nametagicon$showOwnNametag(
+        PlayerLikeEntity player,
+        double squaredDistanceToCamera,
+        CallbackInfoReturnable<Boolean> cir
+    ) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client != null
+            && player == client.player
+            && NametagIconConfig.get().enabled
+            && NametagIconConfig.get().showOwnNametag
+            && MinecraftClient.isHudEnabled()
+            && !client.options.getPerspective().isFirstPerson()
+            && !player.isInvisibleTo(client.player)
+            && squaredDistanceToCamera <= 4096.0) {
+            cir.setReturnValue(true);
+        }
+    }
 
     @Inject(
         method = "updateRenderState(Lnet/minecraft/entity/PlayerLikeEntity;Lnet/minecraft/client/render/entity/state/PlayerEntityRenderState;F)V",
