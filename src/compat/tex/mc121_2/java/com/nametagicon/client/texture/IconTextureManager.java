@@ -102,7 +102,7 @@ public final class IconTextureManager {
             return;
         }
         NativeImage image = new NativeImage(1, 1, false);
-        image.setPixelABGR(0, 0, 0xFFFFFFFF);
+        image.setPixel(0, 0, 0xFFFFFFFF);
         DynamicTexture texture = new DynamicTexture(image);
         client.getTextureManager().register(WHITE_PIXEL_ID, texture);
         whitePixelRegistered = true;

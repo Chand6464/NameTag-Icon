@@ -11,12 +11,15 @@ import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import org.lwjgl.PointerBuffer;
-import org.lwjgl.system.MemoryStack;
-import org.lwjgl.util.tinyfd.TinyFileDialogs;
+import org.lwjgl.sdl.SDLDialog;
+import org.lwjgl.sdl.SDL_DialogFileCallback;
+import org.lwjgl.sdl.SDL_DialogFileFilter;
+import org.lwjgl.system.MemoryUtil;
 
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Function;
@@ -334,44 +337,63 @@ public class NametagIconConfigScreen extends Screen {
     }
 
     private void openFilePicker() {
-        if (this.pickingFile) {
+        if (this.pickingFile || this.minecraft == null) {
             return;
         }
         this.pickingFile = true;
         NametagIconConfig.ensureDirectories();
         String defaultPath = NametagIconConfig.getIconsDir().toAbsolutePath().toString() + "/";
+        Minecraft mc = this.minecraft;
+        long windowHandle = mc.getWindow() != null ? mc.getWindow().handle() : 0L;
 
-        Thread pickerThread = new Thread(() -> {
+        ByteBuffer nameBuf = MemoryUtil.memUTF8("PNG Images");
+        ByteBuffer patBuf = MemoryUtil.memUTF8("png");
+        SDL_DialogFileFilter.Buffer filters = SDL_DialogFileFilter.calloc(1);
+        filters.get(0).name(nameBuf).pattern(patBuf);
+
+        SDL_DialogFileCallback[] callbackRef = new SDL_DialogFileCallback[1];
+        SDL_DialogFileCallback callback = SDL_DialogFileCallback.create((userdata, filelist, filter) -> {
             String selected = null;
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                PointerBuffer filters = stack.pointers(stack.UTF8("*.png"));
-                selected = TinyFileDialogs.tinyfd_openFileDialog(
-                    "Select PNG Nametag Icon",
-                    defaultPath,
-                    filters,
-                    "PNG Images (*.png)",
-                    false
-                );
-            } catch (Throwable t) {
-                selected = null;
-            } finally {
-                this.pickingFile = false;
+            if (filelist != 0L) {
+                long firstFilePtr = MemoryUtil.memGetAddress(filelist);
+                if (firstFilePtr != 0L) {
+                    selected = MemoryUtil.memUTF8Safe(firstFilePtr);
+                }
             }
-
-            if (selected != null && !selected.isBlank() && this.minecraft != null) {
-                Path chosenPath = Path.of(selected);
-                this.minecraft.execute(() -> {
+            String chosen = selected;
+            mc.execute(() -> {
+                try {
+                    if (callbackRef[0] != null) {
+                        callbackRef[0].free();
+                    }
+                    filters.free();
+                    MemoryUtil.memFree(nameBuf);
+                    MemoryUtil.memFree(patBuf);
+                } finally {
+                    this.pickingFile = false;
+                }
+                if (chosen != null && !chosen.isBlank()) {
+                    Path chosenPath = Path.of(chosen);
                     ImportResult res = IconTextureManager.getInstance().importIconFile(chosenPath);
                     if (res.success() && res.entry() != null) {
                         this.draft.activeIconFile = res.entry().fileName();
                     }
                     setStatus(res.message(), res.success() ? 0xFFA0FFA0 : 0xFFFF8080);
                     this.rebuildWidgets();
-                });
-            }
-        }, "nametagicon-file-picker");
-        pickerThread.setDaemon(true);
-        pickerThread.start();
+                }
+            });
+        });
+        callbackRef[0] = callback;
+
+        try {
+            SDLDialog.SDL_ShowOpenFileDialog(callback, 0L, windowHandle, filters, defaultPath, false);
+        } catch (Throwable t) {
+            callback.free();
+            filters.free();
+            MemoryUtil.memFree(nameBuf);
+            MemoryUtil.memFree(patBuf);
+            this.pickingFile = false;
+        }
     }
 
     private void openIconsFolder() {
@@ -390,7 +412,7 @@ public class NametagIconConfigScreen extends Screen {
     @Override
     public void onClose() {
         if (this.minecraft != null) {
-            this.minecraft.setScreen(this.parent);
+            this.minecraft.gui.setScreen(this.parent);
         }
     }
 
