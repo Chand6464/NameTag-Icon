@@ -103,7 +103,7 @@ public final class FormattedTextUtil {
                     flushSegment(root, segment, currentStyle);
                     if (formatting == ChatFormatting.RESET) {
                         currentStyle = Style.EMPTY;
-                    } else if (formatting.isColor()) {
+                    } else if (isColorCode(code)) {
                         currentStyle = Style.EMPTY.applyFormat(formatting);
                     } else {
                         currentStyle = currentStyle.applyFormat(formatting);
@@ -142,5 +142,9 @@ public final class FormattedTextUtil {
             value = (value << 4) | digit;
         }
         return value;
+    }
+
+    private static boolean isColorCode(char code) {
+        return (code >= '0' && code <= '9') || (code >= 'a' && code <= 'f');
     }
 }
