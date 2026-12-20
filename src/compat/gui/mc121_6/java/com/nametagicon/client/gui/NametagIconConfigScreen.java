@@ -1,17 +1,22 @@
 package com.nametagicon.client.gui;
 
 import com.nametagicon.client.config.NametagIconConfig;
+import com.nametagicon.client.config.NametagIconConfig.BadgeMode;
 import com.nametagicon.client.config.NametagIconConfig.IconPosition;
 import com.nametagicon.client.texture.IconTextureManager;
 import com.nametagicon.client.texture.IconTextureManager.ImportResult;
 import com.nametagicon.client.texture.IconTextureManager.LocalIconEntry;
+import com.nametagicon.util.FormattedTextUtil;
+import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -24,6 +29,9 @@ import java.util.function.IntConsumer;
 
 public class NametagIconConfigScreen extends Screen {
     private static final int ROW_HEIGHT = 24;
+    private static final String[] EMOJI_ROW_1 = { "\u2605", "\u2764", "\u2694", "\u26A1", "\u265B", "\u2666" };
+    private static final String[] EMOJI_ROW_2 = { "\u2620", "\u2714", "\u273F", "\u2600", "\u2744", "\u266A" };
+    private static final String[] FORMAT_CODES = { "&a", "&b", "&c", "&e", "&d", "&6", "&l", "&o", "&r" };
 
     private final Screen parent;
     private final NametagIconConfig draft;
@@ -45,7 +53,9 @@ public class NametagIconConfigScreen extends Screen {
     private int listTop;
     private int listWidth;
     private int listHeight;
+    private int textHelpY;
     private List<LocalIconEntry> visibleIcons = List.of();
+    private EditBox customTextBox;
     private Button clearButton;
 
     public NametagIconConfigScreen(Screen parent) {
@@ -71,84 +81,137 @@ public class NametagIconConfigScreen extends Screen {
         this.previewLeft = this.panelLeft;
         this.previewTop = topY;
         this.previewWidth = leftColWidth;
-        this.previewHeight = 50;
+        this.previewHeight = 46;
 
-        int actionY = this.previewTop + this.previewHeight + 6;
-        int halfBtnWidth = (leftColWidth - 4) / 2;
-        this.addRenderableWidget(
-            Button.builder(Component.translatable("button.nametagicon.upload"), btn -> openFilePicker())
-                .bounds(this.panelLeft, actionY, halfBtnWidth, 20)
-                .build()
-        );
-        this.addRenderableWidget(
-            Button.builder(Component.translatable("button.nametagicon.open_folder"), btn -> openIconsFolder())
-                .bounds(this.panelLeft + halfBtnWidth + 4, actionY, leftColWidth - halfBtnWidth - 4, 20)
-                .build()
-        );
+        int modeY = this.previewTop + this.previewHeight + 5;
+        int modeHalfW = (leftColWidth - 4) / 2;
+        Button imageModeBtn = Button.builder(Component.translatable("button.nametagicon.mode_image"), btn -> {
+            syncDraftTextFromBox();
+            this.draft.badgeMode = BadgeMode.IMAGE;
+            this.rebuildWidgets();
+        }).bounds(this.panelLeft, modeY, modeHalfW, 20).build();
+        imageModeBtn.active = this.draft.badgeMode != BadgeMode.IMAGE;
+        this.addRenderableWidget(imageModeBtn);
 
-        this.listLeft = this.panelLeft;
-        this.listTop = actionY + 26;
-        int availListHeight = Math.max(ROW_HEIGHT, (footerY - 24) - this.listTop);
-        this.pageSize = Math.max(1, Math.min(6, availListHeight / ROW_HEIGHT));
-        this.listWidth = leftColWidth;
-        this.listHeight = this.pageSize * ROW_HEIGHT + 4;
+        Button textModeBtn = Button.builder(Component.translatable("button.nametagicon.mode_text"), btn -> {
+            this.draft.badgeMode = BadgeMode.TEXT;
+            this.rebuildWidgets();
+        }).bounds(this.panelLeft + modeHalfW + 4, modeY, leftColWidth - modeHalfW - 4, 20).build();
+        textModeBtn.active = this.draft.badgeMode != BadgeMode.TEXT;
+        this.addRenderableWidget(textModeBtn);
 
-        List<LocalIconEntry> allIcons = IconTextureManager.getInstance().getLocalIcons();
-        this.totalPages = Math.max(1, (int) Math.ceil(allIcons.size() / (double) this.pageSize));
-        this.listPage = Math.max(0, Math.min(this.listPage, this.totalPages - 1));
-
-        int startIdx = this.listPage * this.pageSize;
-        int endIdx = Math.min(allIcons.size(), startIdx + this.pageSize);
-        this.visibleIcons = allIcons.subList(startIdx, endIdx);
-
-        for (int i = 0; i < this.visibleIcons.size(); i++) {
-            LocalIconEntry entry = this.visibleIcons.get(i);
-            int rowY = this.listTop + 2 + i * ROW_HEIGHT;
-            boolean active = entry.fileName().equals(this.draft.activeIconFile);
-            String shortName = trimName(entry.fileName(), Math.max(10, (this.listWidth - 62) / 6));
-            String label = (active ? "> " : "") + shortName + " (" + entry.resolutionLabel() + ")";
-
+        if (this.draft.badgeMode == BadgeMode.IMAGE) {
+            this.customTextBox = null;
+            int actionY = modeY + 25;
+            int halfBtnWidth = (leftColWidth - 4) / 2;
             this.addRenderableWidget(
-                Button.builder(Component.literal(label), btn -> {
-                    this.draft.activeIconFile = entry.fileName();
-                    setStatus(Component.translatable("status.nametagicon.equipped", entry.fileName(), entry.resolutionLabel()).getString(), 0xFFA0FFA0);
-                    this.rebuildWidgets();
-                }).bounds(this.listLeft + 24, rowY + 2, this.listWidth - 48, 20).build()
+                Button.builder(Component.translatable("button.nametagicon.upload"), btn -> openFilePicker())
+                    .bounds(this.panelLeft, actionY, halfBtnWidth, 20)
+                    .build()
+            );
+            this.addRenderableWidget(
+                Button.builder(Component.translatable("button.nametagicon.open_folder"), btn -> openIconsFolder())
+                    .bounds(this.panelLeft + halfBtnWidth + 4, actionY, leftColWidth - halfBtnWidth - 4, 20)
+                    .build()
             );
 
-            this.addRenderableWidget(
-                Button.builder(Component.literal("X"), btn -> {
-                    String deletedName = entry.fileName();
-                    if (IconTextureManager.getInstance().deleteLocalIcon(deletedName)) {
-                        if (deletedName.equals(this.draft.activeIconFile)) {
-                            this.draft.activeIconFile = "";
+            this.listLeft = this.panelLeft;
+            this.listTop = actionY + 25;
+            int availListHeight = Math.max(ROW_HEIGHT, (footerY - 24) - this.listTop);
+            this.pageSize = Math.max(1, Math.min(6, availListHeight / ROW_HEIGHT));
+            this.listWidth = leftColWidth;
+            this.listHeight = this.pageSize * ROW_HEIGHT + 4;
+
+            List<LocalIconEntry> allIcons = IconTextureManager.getInstance().getLocalIcons();
+            this.totalPages = Math.max(1, (int) Math.ceil(allIcons.size() / (double) this.pageSize));
+            this.listPage = Math.max(0, Math.min(this.listPage, this.totalPages - 1));
+
+            int startIdx = this.listPage * this.pageSize;
+            int endIdx = Math.min(allIcons.size(), startIdx + this.pageSize);
+            this.visibleIcons = allIcons.subList(startIdx, endIdx);
+
+            for (int i = 0; i < this.visibleIcons.size(); i++) {
+                LocalIconEntry entry = this.visibleIcons.get(i);
+                int rowY = this.listTop + 2 + i * ROW_HEIGHT;
+                boolean active = entry.fileName().equals(this.draft.activeIconFile);
+                String shortName = trimName(entry.fileName(), Math.max(10, (this.listWidth - 62) / 6));
+                String label = (active ? "> " : "") + shortName + " (" + entry.resolutionLabel() + ")";
+
+                this.addRenderableWidget(
+                    Button.builder(Component.literal(label), btn -> {
+                        this.draft.activeIconFile = entry.fileName();
+                        setStatus(Component.translatable("status.nametagicon.equipped", entry.fileName(), entry.resolutionLabel()).getString(), 0xFFA0FFA0);
+                        this.rebuildWidgets();
+                    }).bounds(this.listLeft + 24, rowY + 2, this.listWidth - 48, 20).build()
+                );
+
+                this.addRenderableWidget(
+                    Button.builder(Component.literal("X"), btn -> {
+                        String deletedName = entry.fileName();
+                        if (IconTextureManager.getInstance().deleteLocalIcon(deletedName)) {
+                            if (deletedName.equals(this.draft.activeIconFile)) {
+                                this.draft.activeIconFile = "";
+                            }
+                            setStatus(Component.translatable("status.nametagicon.deleted", deletedName).getString(), 0xFFFFD080);
+                            this.rebuildWidgets();
                         }
-                        setStatus(Component.translatable("status.nametagicon.deleted", deletedName).getString(), 0xFFFFD080);
+                    }).bounds(this.listLeft + this.listWidth - 22, rowY + 2, 20, 20).build()
+                );
+            }
+
+            if (this.totalPages > 1) {
+                int pagerY = this.listTop + this.listHeight + 2;
+                Button prevBtn = Button.builder(Component.literal("<"), btn -> {
+                    if (this.listPage > 0) {
+                        this.listPage--;
                         this.rebuildWidgets();
                     }
-                }).bounds(this.listLeft + this.listWidth - 22, rowY + 2, 20, 20).build()
+                }).bounds(this.listLeft, pagerY, 24, 16).build();
+                prevBtn.active = this.listPage > 0;
+                this.addRenderableWidget(prevBtn);
+
+                Button nextBtn = Button.builder(Component.literal(">"), btn -> {
+                    if (this.listPage + 1 < this.totalPages) {
+                        this.listPage++;
+                        this.rebuildWidgets();
+                    }
+                }).bounds(this.listLeft + this.listWidth - 24, pagerY, 24, 16).build();
+                nextBtn.active = this.listPage + 1 < this.totalPages;
+                this.addRenderableWidget(nextBtn);
+            }
+        } else {
+            this.visibleIcons = List.of();
+            this.totalPages = 1;
+            int textY = modeY + 25;
+            this.listLeft = this.panelLeft;
+            this.listTop = textY - 3;
+            this.listWidth = leftColWidth;
+
+            this.customTextBox = new EditBox(
+                this.font,
+                this.panelLeft,
+                textY,
+                leftColWidth,
+                20,
+                Component.translatable("screen.nametagicon.text_input")
             );
-        }
+            this.customTextBox.setMaxLength(FormattedTextUtil.MAX_TEXT_LENGTH);
+            this.customTextBox.setValue(this.draft.customText);
+            this.customTextBox.setHint(Component.translatable("screen.nametagicon.text_hint"));
+            this.customTextBox.setResponder(val -> {
+                this.draft.customText = FormattedTextUtil.sanitize(val);
+                updateClearButtonState();
+            });
+            this.addRenderableWidget(this.customTextBox);
 
-        if (this.totalPages > 1) {
-            int pagerY = this.listTop + this.listHeight + 2;
-            Button prevBtn = Button.builder(Component.literal("<"), btn -> {
-                if (this.listPage > 0) {
-                    this.listPage--;
-                    this.rebuildWidgets();
-                }
-            }).bounds(this.listLeft, pagerY, 24, 16).build();
-            prevBtn.active = this.listPage > 0;
-            this.addRenderableWidget(prevBtn);
-
-            Button nextBtn = Button.builder(Component.literal(">"), btn -> {
-                if (this.listPage + 1 < this.totalPages) {
-                    this.listPage++;
-                    this.rebuildWidgets();
-                }
-            }).bounds(this.listLeft + this.listWidth - 24, pagerY, 24, 16).build();
-            nextBtn.active = this.listPage + 1 < this.totalPages;
-            this.addRenderableWidget(nextBtn);
+            int emojiY1 = textY + 24;
+            addQuickInsertRow(EMOJI_ROW_1, emojiY1, 18, 2, false);
+            int emojiY2 = emojiY1 + 20;
+            addQuickInsertRow(EMOJI_ROW_2, emojiY2, 18, 2, false);
+            int codeY = emojiY2 + 21;
+            addQuickInsertRow(FORMAT_CODES, codeY, 18, 1, true);
+            this.textHelpY = codeY + 22;
+            this.listHeight = (this.textHelpY + 12) - this.listTop;
         }
 
         int step = 24;
@@ -211,12 +274,24 @@ public class NametagIconConfigScreen extends Screen {
         int footerBtnW = Math.min(130, (this.panelWidth - 12) / 3);
         int footerStartX = this.panelLeft + (this.panelWidth - (footerBtnW * 3 + 12)) / 2;
 
-        this.clearButton = Button.builder(Component.translatable("button.nametagicon.clear"), btn -> {
-            this.draft.activeIconFile = "";
-            setStatus(Component.translatable("status.nametagicon.cleared").getString(), 0xFFA0D8FF);
-            this.rebuildWidgets();
-        }).bounds(footerStartX, footerY, footerBtnW, 20).build();
-        this.clearButton.active = !this.draft.activeIconFile.isEmpty();
+        boolean textMode = this.draft.badgeMode == BadgeMode.TEXT;
+        this.clearButton = Button.builder(
+            Component.translatable(textMode ? "button.nametagicon.clear_text" : "button.nametagicon.clear"),
+            btn -> {
+                if (this.draft.badgeMode == BadgeMode.TEXT) {
+                    this.draft.customText = "";
+                    if (this.customTextBox != null) {
+                        this.customTextBox.setValue("");
+                    }
+                    setStatus(Component.translatable("status.nametagicon.cleared_text").getString(), 0xFFA0D8FF);
+                } else {
+                    this.draft.activeIconFile = "";
+                    setStatus(Component.translatable("status.nametagicon.cleared").getString(), 0xFFA0D8FF);
+                }
+                this.rebuildWidgets();
+            }
+        ).bounds(footerStartX, footerY, footerBtnW, 20).build();
+        updateClearButtonState();
         this.addRenderableWidget(this.clearButton);
 
         this.addRenderableWidget(
@@ -249,27 +324,31 @@ public class NametagIconConfigScreen extends Screen {
         context.drawString(this.font, Component.translatable("screen.nametagicon.preview"), this.previewLeft + 6, this.previewTop + 4, 0xFF99CCFF);
         renderPreviewNametag(context);
 
-        if (this.visibleIcons.isEmpty()) {
-            context.drawCenteredString(this.font, Component.translatable("screen.nametagicon.empty_line1"), this.listLeft + this.listWidth / 2, this.listTop + 12, 0xFFAAAAAA);
-            context.drawCenteredString(this.font, Component.translatable("screen.nametagicon.empty_line2"), this.listLeft + this.listWidth / 2, this.listTop + 24, 0xFF888888);
-        } else {
-            for (int i = 0; i < this.visibleIcons.size(); i++) {
-                LocalIconEntry entry = this.visibleIcons.get(i);
-                int rowY = this.listTop + 2 + i * ROW_HEIGHT;
-                int boxX = this.listLeft + 2;
-                int boxY = rowY + 2;
-                boolean active = entry.fileName().equals(this.draft.activeIconFile);
-                context.fill(boxX, boxY, boxX + 20, boxY + 20, active ? 0xAA3A8C4A : 0xAA252932);
-                ResourceLocation texId = entry.textureId();
-                if (texId != null) {
-                    context.blit(RenderPipelines.GUI_TEXTURED, texId, boxX + 2, boxY + 2, 0.0f, 0.0f, 16, 16, 16, 16);
+        if (this.draft.badgeMode == BadgeMode.IMAGE) {
+            if (this.visibleIcons.isEmpty()) {
+                context.drawCenteredString(this.font, Component.translatable("screen.nametagicon.empty_line1"), this.listLeft + this.listWidth / 2, this.listTop + 12, 0xFFAAAAAA);
+                context.drawCenteredString(this.font, Component.translatable("screen.nametagicon.empty_line2"), this.listLeft + this.listWidth / 2, this.listTop + 24, 0xFF888888);
+            } else {
+                for (int i = 0; i < this.visibleIcons.size(); i++) {
+                    LocalIconEntry entry = this.visibleIcons.get(i);
+                    int rowY = this.listTop + 2 + i * ROW_HEIGHT;
+                    int boxX = this.listLeft + 2;
+                    int boxY = rowY + 2;
+                    boolean active = entry.fileName().equals(this.draft.activeIconFile);
+                    context.fill(boxX, boxY, boxX + 20, boxY + 20, active ? 0xAA3A8C4A : 0xAA252932);
+                    ResourceLocation texId = entry.textureId();
+                    if (texId != null) {
+                        context.blit(RenderPipelines.GUI_TEXTURED, texId, boxX + 2, boxY + 2, 0.0f, 0.0f, 16, 16, 16, 16);
+                    }
                 }
             }
-        }
 
-        if (this.totalPages > 1) {
-            int pagerY = this.listTop + this.listHeight + 6;
-            context.drawCenteredString(this.font, (this.listPage + 1) + " / " + this.totalPages, this.listLeft + this.listWidth / 2, pagerY, 0xFFCCCCCC);
+            if (this.totalPages > 1) {
+                int pagerY = this.listTop + this.listHeight + 6;
+                context.drawCenteredString(this.font, (this.listPage + 1) + " / " + this.totalPages, this.listLeft + this.listWidth / 2, pagerY, 0xFFCCCCCC);
+            }
+        } else if (this.textHelpY + 10 < this.height - 46) {
+            context.drawCenteredString(this.font, Component.translatable("screen.nametagicon.text_help"), this.panelLeft + this.previewWidth / 2, this.textHelpY, 0xFFAAAAAA);
         }
 
         if (!this.statusMessage.isEmpty()) {
@@ -285,7 +364,7 @@ public class NametagIconConfigScreen extends Screen {
         int textHeight = 8;
 
         int centerX = this.previewLeft + this.previewWidth / 2;
-        int baseTextY = this.previewTop + 26;
+        int baseTextY = this.previewTop + 24;
         int textX = centerX - textWidth / 2;
 
         if (this.draft.renderBackground) {
@@ -293,7 +372,29 @@ public class NametagIconConfigScreen extends Screen {
         }
         context.drawString(this.font, playerName, textX, baseTextY, 0xFFFFFFFF, false);
 
-        if (!this.draft.enabled || this.draft.activeIconFile.isEmpty()) {
+        if (!this.draft.enabled) {
+            return;
+        }
+
+        int gap = this.draft.iconGap;
+        if (this.draft.badgeMode == BadgeMode.TEXT) {
+            Component badge = FormattedTextUtil.parse(this.draft.customText);
+            if (badge.getString().isEmpty()) {
+                return;
+            }
+            int badgeW = this.font.width(badge);
+            int badgeX = (this.draft.position == IconPosition.LEFT)
+                ? (textX - gap - badgeW)
+                : (textX + textWidth + gap);
+            int badgeY = baseTextY + this.draft.verticalOffset;
+            if (this.draft.renderBackground) {
+                context.fill(badgeX - 1, badgeY - 1, badgeX + badgeW + 1, badgeY + textHeight + 1, 0x66000000);
+            }
+            context.drawString(this.font, badge, badgeX, badgeY, 0xFFFFFFFF, false);
+            return;
+        }
+
+        if (this.draft.activeIconFile.isEmpty()) {
             return;
         }
         LocalIconEntry entry = IconTextureManager.getInstance().getLocalIcon(this.draft.activeIconFile);
@@ -302,7 +403,6 @@ public class NametagIconConfigScreen extends Screen {
         }
 
         int size = this.draft.iconSize;
-        int gap = this.draft.iconGap;
         int iconX = (this.draft.position == IconPosition.LEFT)
             ? (textX - gap - size)
             : (textX + textWidth + gap);
@@ -323,6 +423,7 @@ public class NametagIconConfigScreen extends Screen {
         for (Path path : paths) {
             ImportResult res = IconTextureManager.getInstance().importIconFile(path);
             if (res.success() && res.entry() != null) {
+                this.draft.badgeMode = BadgeMode.IMAGE;
                 this.draft.activeIconFile = res.entry().fileName();
             }
             lastResult = res;
@@ -363,6 +464,7 @@ public class NametagIconConfigScreen extends Screen {
                 this.minecraft.execute(() -> {
                     ImportResult res = IconTextureManager.getInstance().importIconFile(chosenPath);
                     if (res.success() && res.entry() != null) {
+                        this.draft.badgeMode = BadgeMode.IMAGE;
                         this.draft.activeIconFile = res.entry().fileName();
                     }
                     setStatus(res.message(), res.success() ? 0xFFA0FFA0 : 0xFFFF8080);
@@ -380,11 +482,56 @@ public class NametagIconConfigScreen extends Screen {
     }
 
     private void saveAndClose() {
+        syncDraftTextFromBox();
         NametagIconConfig current = NametagIconConfig.get();
         current.copyFrom(this.draft);
         current.save();
         IconTextureManager.getInstance().syncOwnIconToServer();
         onClose();
+    }
+
+    private void addQuickInsertRow(String[] items, int y, int height, int gap, boolean isFormatCode) {
+        int cols = items.length;
+        int totalGap = gap * (cols - 1);
+        int baseW = (this.previewWidth - totalGap) / cols;
+        int extra = (this.previewWidth - totalGap) % cols;
+        int curX = this.panelLeft;
+        for (int i = 0; i < cols; i++) {
+            String value = items[i];
+            int btnW = baseW + (i < extra ? 1 : 0);
+            Component label = isFormatCode ? formatButtonLabel(value) : Component.literal(value);
+            this.addRenderableWidget(
+                Button.builder(label, btn -> {
+                    if (this.customTextBox != null) {
+                        this.customTextBox.insertText(value);
+                        this.setFocused(this.customTextBox);
+                    }
+                }).bounds(curX, y, btnW, height).build()
+            );
+            curX += btnW + gap;
+        }
+    }
+
+    private static Component formatButtonLabel(String code) {
+        if ("&r".equals(code)) {
+            return Component.literal(code);
+        }
+        ChatFormatting fmt = ChatFormatting.getByCode(Character.toLowerCase(code.charAt(1)));
+        return fmt != null ? Component.literal(code).setStyle(Style.EMPTY.applyFormat(fmt)) : Component.literal(code);
+    }
+
+    private void syncDraftTextFromBox() {
+        if (this.customTextBox != null) {
+            this.draft.customText = FormattedTextUtil.sanitize(this.customTextBox.getValue());
+        }
+    }
+
+    private void updateClearButtonState() {
+        if (this.clearButton != null) {
+            this.clearButton.active = (this.draft.badgeMode == BadgeMode.TEXT)
+                ? !this.draft.customText.isEmpty()
+                : !this.draft.activeIconFile.isEmpty();
+        }
     }
 
     @Override

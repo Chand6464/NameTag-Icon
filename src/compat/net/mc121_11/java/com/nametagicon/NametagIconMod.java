@@ -2,6 +2,7 @@ package com.nametagicon;
 
 import com.nametagicon.network.IconSyncC2SPayload;
 import com.nametagicon.network.IconSyncS2CPayload;
+import com.nametagicon.util.FormattedTextUtil;
 import com.nametagicon.util.PngValidator;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -31,18 +32,29 @@ public class NametagIconMod implements ModInitializer {
             UUID uuid = sender.getUUID();
 
             boolean enabled = payload.enabled();
+            int modeOrdinal = payload.badgeModeOrdinal() == 1 ? 1 : 0;
+            String customText = "";
             byte[] pngBytes = payload.pngBytes();
 
             if (enabled) {
-                PngValidator.ValidationResult validation = PngValidator.validate(pngBytes);
-                if (!validation.valid()) {
-                    LOGGER.warn("Rejected invalid nametag icon from {}: {}", sender.getName().getString(), validation.errorMessage());
-                    return;
+                if (modeOrdinal == 1) {
+                    customText = FormattedTextUtil.sanitize(payload.customText());
+                    pngBytes = new byte[0];
+                    if (customText.isEmpty()) {
+                        enabled = false;
+                    }
+                } else {
+                    PngValidator.ValidationResult validation = PngValidator.validate(pngBytes);
+                    if (!validation.valid()) {
+                        LOGGER.warn("Rejected invalid nametag icon from {}: {}", sender.getName().getString(), validation.errorMessage());
+                        return;
+                    }
                 }
             } else {
                 pngBytes = new byte[0];
             }
 
+            final boolean finalEnabled = enabled;
             int posOrdinal = Math.max(0, Math.min(1, payload.positionOrdinal()));
             int size = Math.max(8, Math.min(18, payload.iconSize()));
             int gap = Math.max(1, Math.min(8, payload.iconGap()));
@@ -50,11 +62,11 @@ public class NametagIconMod implements ModInitializer {
             boolean renderBackground = payload.renderBackground();
 
             IconSyncS2CPayload broadcast = new IconSyncS2CPayload(
-                uuid, enabled, posOrdinal, size, gap, verticalOffset, renderBackground, pngBytes
+                uuid, finalEnabled, posOrdinal, size, gap, verticalOffset, renderBackground, modeOrdinal, customText, pngBytes
             );
 
             context.server().execute(() -> {
-                if (enabled) {
+                if (finalEnabled) {
                     PLAYER_ICONS.put(uuid, broadcast);
                 } else {
                     PLAYER_ICONS.remove(uuid);
@@ -82,7 +94,7 @@ public class NametagIconMod implements ModInitializer {
             UUID leavingUuid = handler.getPlayer().getUUID();
             PLAYER_ICONS.remove(leavingUuid);
             IconSyncS2CPayload clearPayload = new IconSyncS2CPayload(
-                leavingUuid, false, 0, 10, 3, 0, true, new byte[0]
+                leavingUuid, false, 0, 10, 3, 0, true, 0, "", new byte[0]
             );
             for (ServerPlayer onlinePlayer : server.getPlayerList().getPlayers()) {
                 if (!onlinePlayer.getUUID().equals(leavingUuid) && ServerPlayNetworking.canSend(onlinePlayer, IconSyncS2CPayload.TYPE)) {

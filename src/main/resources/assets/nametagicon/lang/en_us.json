@@ -10,9 +10,16 @@
 
   "button.nametagicon.upload": "Upload PNG Icon...",
   "button.nametagicon.open_folder": "Icons Folder",
+  "button.nametagicon.mode_image": "Image Mode",
+  "button.nametagicon.mode_text": "Text Mode",
   "button.nametagicon.clear": "Clear Icon",
+  "button.nametagicon.clear_text": "Clear Text",
   "button.nametagicon.save": "Save & Done",
   "button.nametagicon.cancel": "Cancel",
+
+  "screen.nametagicon.text_hint": "e.g. &a&l[VIP] \u2605",
+  "screen.nametagicon.text_help": "Codes: &0-&f &l &o &n &m &k &r &#RRGGBB",
+  "screen.nametagicon.text_input": "Custom Nametag Text",
 
   "option.nametagicon.enabled.on": "Icon Enabled: ON",
   "option.nametagicon.enabled.off": "Icon Enabled: OFF",
@@ -30,5 +37,6 @@
 
   "status.nametagicon.equipped": "Equipped %s (%s)",
   "status.nametagicon.cleared": "Cleared active nametag icon.",
+  "status.nametagicon.cleared_text": "Cleared custom nametag text.",
   "status.nametagicon.deleted": "Deleted %s"
 }

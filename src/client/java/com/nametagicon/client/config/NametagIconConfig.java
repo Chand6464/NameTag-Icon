@@ -3,6 +3,7 @@ package com.nametagicon.client.config;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.nametagicon.NametagIconMod;
+import com.nametagicon.util.FormattedTextUtil;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
@@ -23,8 +24,15 @@ public final class NametagIconConfig {
         RIGHT
     }
 
+    public enum BadgeMode {
+        IMAGE,
+        TEXT
+    }
+
     public boolean enabled = true;
+    public BadgeMode badgeMode = BadgeMode.IMAGE;
     public String activeIconFile = "";
+    public String customText = "";
     public IconPosition position = IconPosition.LEFT;
     public int iconSize = 10;
     public int iconGap = 3;
@@ -51,7 +59,9 @@ public final class NametagIconConfig {
     public NametagIconConfig copy() {
         NametagIconConfig clone = new NametagIconConfig();
         clone.enabled = this.enabled;
+        clone.badgeMode = this.badgeMode;
         clone.activeIconFile = this.activeIconFile;
+        clone.customText = this.customText;
         clone.position = this.position;
         clone.iconSize = this.iconSize;
         clone.iconGap = this.iconGap;
@@ -64,7 +74,9 @@ public final class NametagIconConfig {
 
     public void copyFrom(NametagIconConfig other) {
         this.enabled = other.enabled;
+        this.badgeMode = other.badgeMode;
         this.activeIconFile = other.activeIconFile;
+        this.customText = other.customText;
         this.position = other.position;
         this.iconSize = other.iconSize;
         this.iconGap = other.iconGap;
@@ -76,8 +88,16 @@ public final class NametagIconConfig {
     }
 
     public void sanitize() {
+        if (this.badgeMode == null) {
+            this.badgeMode = BadgeMode.IMAGE;
+        }
         if (this.activeIconFile == null) {
             this.activeIconFile = "";
+        }
+        if (this.customText == null) {
+            this.customText = "";
+        } else {
+            this.customText = FormattedTextUtil.sanitize(this.customText);
         }
         if (this.position == null) {
             this.position = IconPosition.LEFT;

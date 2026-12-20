@@ -3,14 +3,17 @@ package com.nametagicon.client.texture;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.nametagicon.NametagIconMod;
 import com.nametagicon.client.config.NametagIconConfig;
+import com.nametagicon.client.config.NametagIconConfig.BadgeMode;
 import com.nametagicon.client.config.NametagIconConfig.IconPosition;
 import com.nametagicon.network.IconSyncC2SPayload;
 import com.nametagicon.network.IconSyncS2CPayload;
+import com.nametagicon.util.FormattedTextUtil;
 import com.nametagicon.util.PngValidator;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
 import java.io.ByteArrayInputStream;
@@ -57,7 +60,9 @@ public final class IconTextureManager {
         int iconGap,
         int verticalOffset,
         boolean renderBackground,
-        Identifier textureId
+        Identifier textureId,
+        BadgeMode mode,
+        Component textComponent
     ) {
     }
 
@@ -67,7 +72,9 @@ public final class IconTextureManager {
         int iconSize,
         int iconGap,
         int verticalOffset,
-        boolean renderBackground
+        boolean renderBackground,
+        BadgeMode mode,
+        Component textComponent
     ) {
     }
 
@@ -286,7 +293,38 @@ public final class IconTextureManager {
             client.getTextureManager().release(previous.textureId());
         }
 
-        if (!payload.enabled() || payload.pngBytes() == null || payload.pngBytes().length == 0) {
+        if (!payload.enabled()) {
+            return;
+        }
+
+        IconPosition position = payload.positionOrdinal() == 1 ? IconPosition.RIGHT : IconPosition.LEFT;
+        int clampedSize = Math.max(8, Math.min(18, payload.iconSize()));
+        int clampedGap = Math.max(1, Math.min(8, payload.iconGap()));
+        int clampedOffset = Math.max(-4, Math.min(4, payload.verticalOffset()));
+
+        if (payload.badgeModeOrdinal() == 1) {
+            String sanitized = FormattedTextUtil.sanitize(payload.customText());
+            Component parsed = FormattedTextUtil.parse(sanitized);
+            if (sanitized.isEmpty() || parsed.getString().isEmpty()) {
+                return;
+            }
+            RemoteIconEntry entry = new RemoteIconEntry(
+                uuid,
+                true,
+                position,
+                clampedSize,
+                clampedGap,
+                clampedOffset,
+                payload.renderBackground(),
+                null,
+                BadgeMode.TEXT,
+                parsed
+            );
+            remoteIcons.put(uuid, entry);
+            return;
+        }
+
+        if (payload.pngBytes() == null || payload.pngBytes().length == 0) {
             return;
         }
 
@@ -306,16 +344,17 @@ public final class IconTextureManager {
             uuid.toString().replace("-", ""),
             image
         );
-        IconPosition position = payload.positionOrdinal() == 1 ? IconPosition.RIGHT : IconPosition.LEFT;
         RemoteIconEntry entry = new RemoteIconEntry(
             uuid,
             true,
             position,
-            Math.max(8, Math.min(18, payload.iconSize())),
-            Math.max(1, Math.min(8, payload.iconGap())),
-            Math.max(-4, Math.min(4, payload.verticalOffset())),
+            clampedSize,
+            clampedGap,
+            clampedOffset,
             payload.renderBackground(),
-            textureId
+            textureId,
+            BadgeMode.IMAGE,
+            Component.empty()
         );
         remoteIcons.put(uuid, entry);
     }
@@ -341,9 +380,38 @@ public final class IconTextureManager {
         }
 
         NametagIconConfig config = NametagIconConfig.get();
-        if (!config.enabled || !config.multiplayerSync || config.activeIconFile.isEmpty()) {
+        if (!config.enabled || !config.multiplayerSync) {
             ClientPlayNetworking.send(new IconSyncC2SPayload(
-                false, config.position.ordinal(), config.iconSize, config.iconGap, config.verticalOffset, config.renderBackground, new byte[0]
+                false, config.position.ordinal(), config.iconSize, config.iconGap, config.verticalOffset, config.renderBackground, config.badgeMode.ordinal(), "", new byte[0]
+            ));
+            return;
+        }
+
+        if (config.badgeMode == BadgeMode.TEXT) {
+            String sanitized = FormattedTextUtil.sanitize(config.customText);
+            if (sanitized.isEmpty() || FormattedTextUtil.parse(sanitized).getString().isEmpty()) {
+                ClientPlayNetworking.send(new IconSyncC2SPayload(
+                    false, config.position.ordinal(), config.iconSize, config.iconGap, config.verticalOffset, config.renderBackground, BadgeMode.TEXT.ordinal(), "", new byte[0]
+                ));
+                return;
+            }
+            ClientPlayNetworking.send(new IconSyncC2SPayload(
+                true,
+                config.position.ordinal(),
+                config.iconSize,
+                config.iconGap,
+                config.verticalOffset,
+                config.renderBackground,
+                BadgeMode.TEXT.ordinal(),
+                sanitized,
+                new byte[0]
+            ));
+            return;
+        }
+
+        if (config.activeIconFile.isEmpty()) {
+            ClientPlayNetworking.send(new IconSyncC2SPayload(
+                false, config.position.ordinal(), config.iconSize, config.iconGap, config.verticalOffset, config.renderBackground, BadgeMode.IMAGE.ordinal(), "", new byte[0]
             ));
             return;
         }
@@ -360,6 +428,8 @@ public final class IconTextureManager {
             config.iconGap,
             config.verticalOffset,
             config.renderBackground,
+            BadgeMode.IMAGE.ordinal(),
+            "",
             entry.pngBytes()
         ));
     }
@@ -375,6 +445,26 @@ public final class IconTextureManager {
             if (!config.enabled) {
                 return null;
             }
+            if (config.badgeMode == BadgeMode.TEXT) {
+                String sanitized = FormattedTextUtil.sanitize(config.customText);
+                if (sanitized.isEmpty()) {
+                    return null;
+                }
+                Component parsed = FormattedTextUtil.parse(sanitized);
+                if (parsed.getString().isEmpty()) {
+                    return null;
+                }
+                return new ResolvedIcon(
+                    null,
+                    config.position,
+                    config.iconSize,
+                    config.iconGap,
+                    config.verticalOffset,
+                    config.renderBackground,
+                    BadgeMode.TEXT,
+                    parsed
+                );
+            }
             LocalIconEntry active = getLocalIcon(config.activeIconFile);
             if (active == null || active.textureId() == null) {
                 return null;
@@ -386,7 +476,9 @@ public final class IconTextureManager {
                 config.iconSize,
                 config.iconGap,
                 config.verticalOffset,
-                config.renderBackground
+                config.renderBackground,
+                BadgeMode.IMAGE,
+                Component.empty()
             );
         }
 
@@ -395,7 +487,25 @@ public final class IconTextureManager {
         }
 
         RemoteIconEntry remote = remoteIcons.get(playerUuid);
-        if (remote == null || !remote.enabled() || remote.textureId() == null) {
+        if (remote == null || !remote.enabled()) {
+            return null;
+        }
+        if (remote.mode() == BadgeMode.TEXT) {
+            if (remote.textComponent() == null || remote.textComponent().getString().isEmpty()) {
+                return null;
+            }
+            return new ResolvedIcon(
+                null,
+                remote.position(),
+                remote.iconSize(),
+                remote.iconGap(),
+                remote.verticalOffset(),
+                remote.renderBackground(),
+                BadgeMode.TEXT,
+                remote.textComponent()
+            );
+        }
+        if (remote.textureId() == null) {
             return null;
         }
         ensureWhitePixelRegistered();
@@ -405,7 +515,9 @@ public final class IconTextureManager {
             remote.iconSize(),
             remote.iconGap(),
             remote.verticalOffset(),
-            remote.renderBackground()
+            remote.renderBackground(),
+            BadgeMode.IMAGE,
+            Component.empty()
         );
     }
 

@@ -1,6 +1,7 @@
 package com.nametagicon.network;
 
 import com.nametagicon.NametagIconMod;
+import com.nametagicon.util.FormattedTextUtil;
 import com.nametagicon.util.PngValidator;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -17,6 +18,8 @@ public record IconSyncS2CPayload(
     int iconGap,
     int verticalOffset,
     boolean renderBackground,
+    int badgeModeOrdinal,
+    String customText,
     byte[] pngBytes
 ) implements CustomPacketPayload {
 
@@ -34,9 +37,11 @@ public record IconSyncS2CPayload(
                 int iconGap = buf.readVarInt();
                 int verticalOffset = buf.readVarInt();
                 boolean renderBackground = buf.readBoolean();
+                int badgeModeOrdinal = buf.readVarInt();
+                String customText = buf.readUtf(FormattedTextUtil.MAX_TEXT_LENGTH);
                 byte[] pngBytes = buf.readByteArray(PngValidator.MAX_ICON_BYTES);
                 return new IconSyncS2CPayload(
-                    playerUuid, enabled, positionOrdinal, iconSize, iconGap, verticalOffset, renderBackground, pngBytes
+                    playerUuid, enabled, positionOrdinal, iconSize, iconGap, verticalOffset, renderBackground, badgeModeOrdinal, customText, pngBytes
                 );
             }
 
@@ -49,6 +54,8 @@ public record IconSyncS2CPayload(
                 buf.writeVarInt(payload.iconGap());
                 buf.writeVarInt(payload.verticalOffset());
                 buf.writeBoolean(payload.renderBackground());
+                buf.writeVarInt(payload.badgeModeOrdinal());
+                buf.writeUtf(FormattedTextUtil.sanitize(payload.customText()), FormattedTextUtil.MAX_TEXT_LENGTH);
                 buf.writeByteArray(payload.pngBytes() != null ? payload.pngBytes() : new byte[0]);
             }
         };
