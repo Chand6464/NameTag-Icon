@@ -1,9 +1,37 @@
 plugins {
-	id 'net.fabricmc.fabric-loom-remap' version '1.14.10'
+	id 'net.fabricmc.fabric-loom-remap' version '1.20.2' apply false
+	id 'net.fabricmc.fabric-loom' version '1.20.2' apply false
 	id 'maven-publish'
 }
 
-version = "${project.mod_version}+mc${project.minecraft_version}"
+def mcTarget = project.findProperty("mcTarget")?.toString() ?: "1.21.11"
+def propsFile = file("versions/${mcTarget}.properties")
+if (!propsFile.exists()) {
+	throw new GradleException("Unknown mcTarget '${mcTarget}': missing ${propsFile}")
+}
+
+def mcProps = new Properties()
+propsFile.withInputStream { mcProps.load(it) }
+
+def mcVersion = mcProps.getProperty("minecraft_version")
+def fabricVersion = mcProps.getProperty("fabric_version")
+def modmenuVersion = mcProps.getProperty("modmenu_version")
+def javaVersion = mcProps.getProperty("java_version")
+def unobfuscated = Boolean.parseBoolean(mcProps.getProperty("unobfuscated"))
+
+def netEra = mcProps.getProperty("net_era")
+def clientEra = mcProps.getProperty("client_era")
+def texEra = mcProps.getProperty("tex_era")
+def guiEra = mcProps.getProperty("gui_era")
+def renderEra = mcProps.getProperty("render_era")
+
+if (unobfuscated) {
+	apply plugin: 'net.fabricmc.fabric-loom'
+} else {
+	apply plugin: 'net.fabricmc.fabric-loom-remap'
+}
+
+version = "${project.mod_version}+mc${mcVersion}"
 group = project.maven_group
 
 base {
@@ -33,39 +61,66 @@ loom {
 	}
 }
 
-dependencies {
-	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
-	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-
-	// Optional Mod Menu support for accessing the config screen from the Mods list
-	modClientCompileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
+sourceSets {
+	main {
+		java {
+			srcDir "src/compat/net/${netEra}/java"
+		}
+	}
+	client {
+		java {
+			srcDir "src/compat/client/${clientEra}/java"
+			srcDir "src/compat/tex/${texEra}/java"
+			srcDir "src/compat/gui/${guiEra}/java"
+			srcDir "src/compat/render/${renderEra}/java"
+		}
+		resources {
+			srcDir "src/compat/render/${renderEra}/resources"
+		}
+	}
 }
 
-processResources {
-	inputs.property "version", project.version
-	inputs.property "minecraft_version", project.minecraft_version
-	inputs.property "loader_version", project.loader_version
+dependencies {
+	minecraft "com.mojang:minecraft:${mcVersion}"
 
-	filesMatching("fabric.mod.json") {
+	if (unobfuscated) {
+		implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+		implementation "net.fabricmc.fabric-api:fabric-api:${fabricVersion}"
+		clientCompileOnly "com.terraformersmc:modmenu:${modmenuVersion}"
+	} else {
+		mappings loom.officialMojangMappings()
+		modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+		modImplementation "net.fabricmc.fabric-api:fabric-api:${fabricVersion}"
+		modClientCompileOnly "com.terraformersmc:modmenu:${modmenuVersion}"
+	}
+}
+
+tasks.withType(ProcessResources).configureEach {
+	inputs.property "version", project.version
+	inputs.property "minecraft_version", mcVersion
+	inputs.property "loader_version", project.loader_version
+	inputs.property "java_version", javaVersion
+
+	filesMatching(["fabric.mod.json", "nametagicon.client.mixins.json"]) {
 		expand(
 			"version": project.version,
-			"minecraft_version": project.minecraft_version,
-			"loader_version": project.loader_version
+			"minecraft_version": mcVersion,
+			"loader_version": project.loader_version,
+			"java_version": javaVersion
 		)
 	}
 }
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = Integer.parseInt(project.java_version)
+	it.options.release = Integer.parseInt(javaVersion)
 	it.options.encoding = "UTF-8"
 }
 
 java {
 	withSourcesJar()
-	sourceCompatibility = JavaVersion.VERSION_21
-	targetCompatibility = JavaVersion.VERSION_21
+	def jv = JavaVersion.toVersion(Integer.parseInt(javaVersion))
+	sourceCompatibility = jv
+	targetCompatibility = jv
 }
 
 jar {

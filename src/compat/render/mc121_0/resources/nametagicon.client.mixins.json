@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.nametagicon.client.mixin",
+  "compatibilityLevel": "JAVA_${java_version}",
+  "client": [
+    "LivingEntityRendererMixin",
+    "PlayerRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
